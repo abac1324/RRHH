@@ -2557,6 +2557,9 @@ function mailCalendarCard(c, rows, error, list){
     if(!r.when_date) return r.sent ? `<span class="pill ok">sent to ${r.sent} of ${r.people}</span>` : `<span class="pill gray">none yet · up to ${r.people}</span>`;
     if(r.sent > 0) return `<span class="pill ok">sent to ${r.sent}</span>`;
     if(r.when_date < today) return `<span class="pill gray" title="Nobody had anything pending that day, or the date was set afterwards">not sent</span>`;
+    // hoy: el proceso diario sale a las 06:30 UTC (07:30 / 08:30 en Madrid); si ya pasó y no salió nada, hoy ya no sale
+    if(r.when_date === today && r.kind !== "cycle_open" && r.kind !== "cycle_closed" && r.kind !== "lead_summaries" && new Date().getUTCHours() * 60 + new Date().getUTCMinutes() > 6 * 60 + 45)
+      return `<span class="pill gray" title="Today's daily run had already gone out, with nobody pending or before this date was set">not sent</span>`;
     if(r.when_date === today) return r.people ? `<span class="pill warn">today · ${r.people} ${r.people === 1 ? "person" : "people"}</span>` : `<span class="pill gray">today · nobody pending</span>`;
     return r.people ? `<span class="pill">planned · ${r.people} ${r.people === 1 ? "person" : "people"} if it were today</span>` : `<span class="pill gray">planned · nobody pending now</span>`;
   };
