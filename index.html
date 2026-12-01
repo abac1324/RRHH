@@ -1814,7 +1814,7 @@ PAGES.team = async function(){
         <td>${fr ? `<span class="pill ok">saved</span>` : (!cClosed ? `<span class="mut xs">when the cycle closes</span>` : ready ? `<span class="pill">ready to write</span>` : `<span class="pill">to write</span>`)}</td>
         <td>${(rl => rl ? (rl.summary_reopened ? `<span class="pill warn">shown · reopened</span>` : `<span class="pill ok">shown · locked</span>`) : (fr ? `<span class="pill warn">not shown</span>` : `<span class="mut xs">—</span>`))((rels||[]).find(r => r.cycle_id===cid && r.reviewee_id===a.reviewee_id))}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ${cClosed&&!(rels||[]).some(r => r.cycle_id===cid && r.reviewee_id===a.reviewee_id)?'pri':''}" onclick="go('review',{cycle:'${cid}',reviewee:'${a.reviewee_id}'})">View all & summary</button>${prevDec ? ` <button class="btn sm ghost" title="Their file for ${esc(cname(prevDec, false))}, even if their lead was someone else" onclick="go('review',{cycle:'${prevDec.id}',reviewee:'${a.reviewee_id}'})"><i class="ti ti-history"></i> View ${prevYear}</button>` : ""}</td></tr>`; }).join("")}</table>
-      <div class="hint" style="margin-top:10px">Your own review of each person is answered in “My reviews”, like any other. Once the cycle is closed you write the final summary here (you will get an e-mail) and save it as often as needed; when you decide, click “Show results” so the person can see it, and the summary is locked (if it needs changing, the administrators reopen it).</div></div>`;
+      <div class="hint" style="margin-top:10px">Your own review of each person is answered in “My reviews”, like any other. Once the cycle is closed you write the final summary here (you will get an e-mail) and save it as often as needed. <b style="color:#b42318">Only after the Performance Evaluation meeting</b> (partners and lead reviewers), click “Show results” so the person can see it; the summary is then locked (if it needs changing, the administrators reopen it).</div></div>`;
   }
   return html;
 };
@@ -1854,7 +1854,7 @@ PAGES.review = async function(arg){
   if(objOnly){ view.cur.fr = fr; view.objOnly = true; }
   window.RES_VIEW = view; window.REV_FR = fr;
   const status = shown ? `<span class="pill ok">results shown to ${esc(p.first_name)} on ${fmtD(rel[0].released_at)}</span>` : (fr ? `<span class="pill warn">summary saved · results not shown</span>` : `<span class="pill gray">not shown</span>`);
-  const showBtn = iAmLead && !shown && cClosed ? `<button class="btn sm pri" onclick="showResults()"><i class="ti ti-eye"></i> Show results to ${esc(p.first_name)}</button>` : "";
+  const showBtn = iAmLead && !shown && cClosed ? `<span class="xs" style="color:#b42318;font-weight:700;white-space:nowrap"><i class="ti ti-alert-triangle"></i> Only after the Performance Evaluation meeting</span><button class="btn sm pri" onclick="showResults()"><i class="ti ti-eye"></i> Show results to ${esc(p.first_name)}</button>` : "";
   // Al mostrar resultados el resumen queda bloqueado (en gris); solo administración lo reabre (Hugo, 27-oct-2026; SQL 30)
   const locked = shown && !rel[0].summary_reopened;
   const canEdit = iAmLead && !locked && cClosed;
@@ -2169,8 +2169,15 @@ async function saveFinalReview(){
 function showResults(){
   const { c, p } = window.REV_CTX;
   if(!window.REV_FR || !((window.REV_FR.summary || "").trim())) return toast("Write and save the Reviewer Summary first", true);
-  openModal(`<h2>Show the results to ${esc(p.first_name)}?</h2><p class="sm">${esc(fullName(p))} will see your final summary and their charts in “My results”, and will be notified that they can now see them. This cannot be undone.</p>
-    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" onclick="doShowResults()"><i class="ti ti-eye"></i> Show results</button></div>`);
+  // Hugo (01-dic-2026): que quede muy claro que no se muestra nada hasta la reunión de Performance Evaluation (leads + socios).
+  // No bloquea: avisa en grande y pide marcar que la reunión ya se ha hecho.
+  openModal(`<div style="background:#fdecec;border:2px solid #b42318;border-radius:10px;padding:16px 18px;margin-bottom:16px;color:#7a1712">
+      <div style="display:flex;gap:10px;align-items:flex-start"><i class="ti ti-alert-triangle" style="font-size:28px;color:#b42318;flex:none"></i>
+      <div><div style="font-size:18px;font-weight:800;line-height:1.3">Do not show the results until the Performance Evaluation meeting has taken place</div>
+      <div class="sm" style="margin-top:6px">The partners and the lead reviewers first meet to review and agree the final summaries. Only click “Show results” after that meeting.</div></div></div></div>
+    <h2>Show the results to ${esc(p.first_name)}?</h2><p class="sm">${esc(fullName(p))} will see your final summary and their charts in “My results”, and will be notified that they can now see them. This cannot be undone.</p>
+    <label class="chk" style="margin:4px 0 14px;font-weight:600"><input type="checkbox" id="sr_meeting" onchange="document.getElementById('sr_go').disabled = !this.checked"> The Performance Evaluation meeting has already taken place</label>
+    <div class="row" style="justify-content:flex-end;gap:8px"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn pri" id="sr_go" disabled onclick="doShowResults()"><i class="ti ti-eye"></i> Show results</button></div>`);
 }
 
 async function doShowResults(){
@@ -2240,7 +2247,7 @@ const TOURS = {
     [() => tq("#content button", "View all & summary"), "Their file", "Opens the same results the person will see, with buttons to download their self-assessment and an Excel with all the answers. Once the cycle is closed, there you write your summary and click " + _ui("Save summary") + " as often as you like."],
     [() => tq("#content button", "View 20"), "Previous year", () => "Their file for the previous year, even if their lead reviewer was someone else." + (ME.is_partner ? "" : " If you were not their lead that year, you see the scores and the objectives only.")],
     [() => tq("#content button", "Excel of my reviewees"), "Excel", "The answers of all the people you are lead reviewer for."],
-    [() => tq("#content .hint"), "Show results", "When the summary is ready, click " + _ui("Show results") + " in the person's file: from then on they see it and your summary is locked. If something needs changing, ask an administrator."],
+    [() => tq("#content .hint"), "Show results", "Only after the Performance Evaluation meeting (partners and lead reviewers), click " + _ui("Show results") + " in the person's file: from then on they see it and your summary is locked. If something needs changing, ask an administrator."],
   ]},
   partners: { page:"partners", title:"All reviews", ic:"eye", desc:"Everyone's progress and files in a review, and the downloads.", steps:[
     [() => tq("#content .page > .row .sel") || tq("#content .page > .row"), "Which review", "Choose the review. The year at the top right changes with it."],
