@@ -2511,6 +2511,11 @@ const ADMIN = {
     const on = !!SETTINGS.mail_enabled, days = (SETTINGS.mail_reminder_days || [7,3,1]).join(", ");
     const rows = q || [], pend = rows.filter(x => !x.sent_at && x.attempts < 5).length, sent = rows.filter(x => x.sent_at).length, bad = rows.filter(x => !x.sent_at && x.attempts >= 5).length;
     const lastSql = sv && sv[0] ? sv[0] : null;
+    // Calendario de correos del ciclo elegido (Hugo, 01-dic-2026; SQL 47 mail_calendar)
+    const calList = CYCLES.slice().sort((a, b) => (b.opens_at||"").localeCompare(a.opens_at||""));
+    const calC = calList.find(x => x.id === MAILCAL_CYCLE) || calList[0] || null; if(calC) MAILCAL_CYCLE = calC.id;
+    const { data:cal, error:calErr } = calC ? await sb.rpc("mail_calendar", { p_cycle: calC.id }) : { data:[] };
+    const calCard = calC ? mailCalendarCard(calC, cal || [], calErr, calList) : "";
     const kpis = `<div class="grid g4" style="margin-bottom:18px">
       <div class="card kpi"><div class="l">Notification e-mails</div><div class="v" style="font-size:20px">${on ? "Enabled" : "Disabled"}</div><div class="d ${on?'':'neg'}">${on ? esc(SETTINGS.mail_from || "no sender mailbox") : "notifications are queued, not sent"}</div></div>
       <div class="card kpi"><div class="l">Waiting to be sent</div><div class="v">${error ? "—" : pend}</div><div class="d ${bad?'neg':''}">${bad ? `${bad} with errors` : sent ? `${sent} sent among the latest 30` : "nothing sent yet"}</div></div>
@@ -2528,8 +2533,9 @@ const ADMIN = {
         <div class="acts">
           <div><button class="btn" onclick="mailTest()"><i class="ti ti-send"></i> Send me a test e-mail</button><span class="xs mut">It arrives in your own inbox with the real design. Use it to check that the mailbox and the Microsoft permission work.</span></div>
           <div><button class="btn" onclick="mailSendNow()"><i class="ti ti-mailbox"></i> Send pending now${pend?` (${pend})`:""}</button><span class="xs mut">Forces sending whatever is left in the queue, for example after fixing a permission.</span></div>
-          <div><button class="btn" onclick="mailRunDaily()"><i class="ti ti-calendar-check"></i> Check today's reminders</button><span class="xs mut">Does by hand what the daily process does every working day at 08:30: reminders and “closes today”.</span></div>
+          <div><button class="btn" onclick="mailRunDaily()"><i class="ti ti-calendar-check"></i> Check today's reminders</button><span class="xs mut">Does by hand what the daily process does every day at 07:30 (Madrid, 08:30 in summer): reminders, “closes today” and the lead summaries' reminders.</span></div>
         </div></div></div>
+    ${calCard}
     <div class="card" style="margin-bottom:18px"><h3><i class="ti ti-history"></i> Latest e-mails <span class="r xs mut" style="text-transform:none;letter-spacing:0">${rows.length ? `${rows.length} most recent` : ""}</span></h3>
       ${rows.length ? `<table><tr><th>When</th><th>Type</th><th>Cycle</th><th>To</th><th>Status</th></tr>${rows.map(x=>`<tr><td class="xs">${fmtDT(x.created_at)}</td><td><span class="pill ${x.kind==='test'?'gray':'pur'}">${esc(mailKind(x.kind))}</span></td><td class="xs">${esc(enExport(x.cycle_name||"—"))}</td><td class="xs">${esc(x.to_email)}</td><td>${x.sent_at?`<span class="pill ok">sent ${fmtDT(x.sent_at)}</span>`:x.attempts>=5?`<span class="pill warn" title="${esc(x.last_error||"")}">failed</span>`:x.last_error?`<span class="pill warn" title="${esc(x.last_error)}">retrying (${x.attempts}) · ${esc((x.last_error||"").slice(0,60))}…</span>`:'<span class="pill gray">pending</span>'}</td></tr>`).join("")}</table>`
         : `<div class="emptystate">No e-mails have been queued yet.</div>`}</div>
@@ -2539,7 +2545,30 @@ const ADMIN = {
 };
 
 /* ----- Correos de aviso (SQL 11 + Edge Function enviar-correos) ----- */
-const MAIL_KIND = { cycle_open:"Starts today", opens_today:"Starts today", reminder:"Reminder", closes_today:"Closes today", cycle_closed:"Closed", results_ready:"Results shown", lead_summaries:"Summaries open (leads)", test:"Test" };
+const MAIL_KIND = { cycle_open:"Starts today", opens_today:"Starts today", reminder:"Reminder", closes_today:"Closes today", cycle_closed:"Closed", results_ready:"Results shown", lead_summaries:"Summaries open (leads)", lead_reminder:"Summaries reminder (leads)", lead_due_today:"Summaries due today (leads)", test:"Test" };
+// Calendario de correos de un ciclo (Hugo, 01-dic-2026): qué sale, cuándo, a quién y si ya salió. Datos de mail_calendar (SQL 47).
+let MAILCAL_CYCLE = null;
+function mailCalendarCard(c, rows, error, list){
+  const today = madridToday();
+  const name = r => r.kind === "reminder" ? `Reminder · ${r.day_n} day${r.day_n === 1 ? "" : "s"} left`
+    : r.kind === "lead_reminder" ? `Summaries reminder · ${r.day_n} day${r.day_n === 1 ? "" : "s"} left` : mailKind(r.kind);
+  const status = r => {
+    if(r.queued > 0) return `<span class="pill warn">${r.queued} in queue</span>${r.sent ? ` <span class="pill ok">sent to ${r.sent}</span>` : ""}`;
+    if(!r.when_date) return r.sent ? `<span class="pill ok">sent to ${r.sent} of ${r.people}</span>` : `<span class="pill gray">none yet · up to ${r.people}</span>`;
+    if(r.sent > 0) return `<span class="pill ok">sent to ${r.sent}</span>`;
+    if(r.when_date < today) return `<span class="pill gray" title="Nobody had anything pending that day, or the date was set afterwards">not sent</span>`;
+    if(r.when_date === today) return r.people ? `<span class="pill warn">today · ${r.people} ${r.people === 1 ? "person" : "people"}</span>` : `<span class="pill gray">today · nobody pending</span>`;
+    return r.people ? `<span class="pill">planned · ${r.people} ${r.people === 1 ? "person" : "people"} if it were today</span>` : `<span class="pill gray">planned · nobody pending now</span>`;
+  };
+  const table = (grp, title, ic) => { const rs = rows.filter(r => r.grp === grp); if(!rs.length) return "";
+    return `<div class="xs mut b" style="margin:12px 0 4px;text-transform:uppercase;letter-spacing:.04em"><i class="ti ti-${ic}"></i> ${title}</div>
+      <table style="table-layout:fixed;width:100%"><colgroup><col style="width:24%"><col style="width:11%"><col style="width:40%"><col style="width:25%"></colgroup><tr><th>E-mail</th><th>When</th><th>Who gets it</th><th>Status</th></tr>${rs.map(r => `<tr><td><span class="pill ${grp==='leads'?'navy':'pur'}">${esc(name(r))}</span></td><td class="xs" style="white-space:nowrap">${r.when_date ? fmtD(r.when_date) : "on demand"}</td><td class="xs mut">${esc(r.when_note || "")}</td><td>${status(r)}</td></tr>`).join("")}</table>`; };
+  return `<div class="card" style="margin-bottom:18px"><h3><i class="ti ti-calendar-event"></i> E-mail calendar <span class="r xs mut" style="text-transform:none;letter-spacing:0">daily e-mails go out at 07:30 Madrid time</span></h3>
+    <div style="margin:-4px 0 4px">${cyclePicker(list, c, "MAILCAL_CYCLE")}</div>
+    ${error ? `<div class="alert warn"><i class="ti ti-alert-triangle"></i> <span>The e-mail calendar needs <b>47_calendario_correos.sql</b> in the database (${esc(error.message)}).</span></div>`
+      : table("cycle", "To everyone in the cycle", "users") + table("leads", "To the lead reviewers", "user-star")}
+    ${!SETTINGS.mail_enabled ? `<div class="hint" style="margin-top:10px"><i class="ti ti-alert-triangle"></i> E-mails are disabled: nothing is sent until “Send e-mails” is ticked.</div>` : ""}</div>`;
+}
 // tipo de aviso en pantalla; «reminder_7» = recordatorio a 7 días del cierre
 const mailKind = k => MAIL_KIND[k] || (/^reminder_(\d+)$/.test(k || "") ? `Reminder · ${k.split("_")[1]} days left` : k);
 async function mailSave(){
