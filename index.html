@@ -1806,13 +1806,12 @@ PAGES.team = async function(){
     const prevDec = CYCLES.filter(x => x.kind === '360' && x.id !== cid && (x.opens_at||"") < (c.opens_at||"")).sort((x, y) => (y.opens_at||"").localeCompare(x.opens_at||""))[0] || null;
     const prevYear = prevDec ? (prevDec.opens_at || "").slice(0, 4) : "";
     const cClosed = ['closed','published'].includes(c.status);   // el resumen se escribe con el ciclo cerrado (Hugo, 12-nov-2026; SQL 39)
-    const lOpen = leadsWindowOpen(c);   // plazo de los resúmenes (SQL 44); a los leads se les dice solo el día (leads_due_on)
     html += `<div class="card" style="margin-bottom:16px"><h3><i class="ti ti-users"></i> ${esc(cname(c, false))} <span class="r"><span class="pill ${c.status==='open'?'ok':'gray'}">${CYCLE_STATUS[c.status]}</span> <button class="btn sm" onclick="exportCycleExcel('${cid}', null, {summary:false, leadOnly:true})"><i class="ti ti-file-spreadsheet"></i> Excel of my reviewees</button></span></h3>
-      ${cClosed && c.leads_due_on ? (lOpen ? `<div class="alert warn" style="margin-bottom:12px"><i class="ti ti-calendar-due"></i> Final summaries are due by the end of <b>${fmtD(c.leads_due_on)}</b>: write them and click “Show results” before then.</div>` : `<div class="alert" style="margin-bottom:12px;background:#eef0f4;border-color:#dde1e8;color:#5b6372"><i class="ti ti-lock"></i> The deadline for the final summaries (${fmtD(c.leads_due_on)}) has passed: they are locked. If something needs changing, ask the administrators.</div>`) : ""}
+      ${cClosed && c.leads_due_on ? `<div class="alert warn" style="margin-bottom:12px"><i class="ti ti-calendar-due"></i> ${leadsDuePassed(c) ? `Final summaries were due on <b>${fmtD(c.leads_due_on)}</b>, so that the partners could start reviewing them. You can still edit them.` : `Final summaries must be ready and finished by the end of <b>${fmtD(c.leads_due_on)}</b>, so that the partners can start reviewing them.`}</div>` : ""}
       <table><tr><th>Person</th><th>Self-assessment</th><th>Peers</th><th>My review</th><th>Final summary</th><th>Results</th><th></th></tr>
       ${byCycle[cid].map(a => { const p = (prog||[]).filter(x => x.reviewee_id === a.reviewee_id); const g = r => p.find(x=>x.role===r) || {total:0,submitted:0}; const fr = (frs||[]).find(f => f.cycle_id===cid && f.reviewee_id===a.reviewee_id); const ready = g('self').submitted && g('peer').submitted>=g('peer').total && a.status==='submitted';
         return `<tr><td class="row">${av(a.reviewee,"sm")} ${esc(fullName(a.reviewee))}</td><td>${g('self').submitted?'<span class="y">submitted</span>':'<span class="mut">pending</span>'}</td><td>${g('peer').submitted} / ${g('peer').total}</td><td>${a.status==='submitted'?'<span class="y">submitted</span>':a.status==='draft'?'<span class="p">draft</span>':'<span class="mut">pending</span>'}</td>
-        <td>${fr ? `<span class="pill ok">saved</span>` : (!cClosed ? `<span class="mut xs">when the cycle closes</span>` : !lOpen ? `<span class="pill gray">deadline passed</span>` : ready ? `<span class="pill">ready to write</span>` : `<span class="pill">to write</span>`)}</td>
+        <td>${fr ? `<span class="pill ok">saved</span>` : (!cClosed ? `<span class="mut xs">when the cycle closes</span>` : ready ? `<span class="pill">ready to write</span>` : `<span class="pill">to write</span>`)}</td>
         <td>${(rl => rl ? (rl.summary_reopened ? `<span class="pill warn">shown · reopened</span>` : `<span class="pill ok">shown · locked</span>`) : (fr ? `<span class="pill warn">not shown</span>` : `<span class="mut xs">—</span>`))((rels||[]).find(r => r.cycle_id===cid && r.reviewee_id===a.reviewee_id))}</td>
         <td style="text-align:right;white-space:nowrap"><button class="btn sm ${cClosed&&!(rels||[]).some(r => r.cycle_id===cid && r.reviewee_id===a.reviewee_id)?'pri':''}" onclick="go('review',{cycle:'${cid}',reviewee:'${a.reviewee_id}'})">View all & summary</button>${prevDec ? ` <button class="btn sm ghost" title="Their file for ${esc(cname(prevDec, false))}, even if their lead was someone else" onclick="go('review',{cycle:'${prevDec.id}',reviewee:'${a.reviewee_id}'})"><i class="ti ti-history"></i> View ${prevYear}</button>` : ""}</td></tr>`; }).join("")}</table>
       <div class="hint" style="margin-top:10px">Your own review of each person is answered in “My reviews”, like any other. Once the cycle is closed you write the final summary here (you will get an e-mail) and save it as often as needed; when you decide, click “Show results” so the person can see it, and the summary is locked (if it needs changing, the administrators reopen it).</div></div>`;
@@ -1855,11 +1854,10 @@ PAGES.review = async function(arg){
   if(objOnly){ view.cur.fr = fr; view.objOnly = true; }
   window.RES_VIEW = view; window.REV_FR = fr;
   const status = shown ? `<span class="pill ok">results shown to ${esc(p.first_name)} on ${fmtD(rel[0].released_at)}</span>` : (fr ? `<span class="pill warn">summary saved · results not shown</span>` : `<span class="pill gray">not shown</span>`);
-  const lOpen = leadsWindowOpen(c);   // plazo de los resúmenes (SQL 44)
-  const showBtn = iAmLead && !shown && cClosed && lOpen ? `<button class="btn sm pri" onclick="showResults()"><i class="ti ti-eye"></i> Show results to ${esc(p.first_name)}</button>` : "";
+  const showBtn = iAmLead && !shown && cClosed ? `<button class="btn sm pri" onclick="showResults()"><i class="ti ti-eye"></i> Show results to ${esc(p.first_name)}</button>` : "";
   // Al mostrar resultados el resumen queda bloqueado (en gris); solo administración lo reabre (Hugo, 27-oct-2026; SQL 30)
   const locked = shown && !rel[0].summary_reopened;
-  const canEdit = iAmLead && !locked && cClosed && (lOpen || (shown && rel[0].summary_reopened));
+  const canEdit = iAmLead && !locked && cClosed;
   const pending = []; if(!selfDone) pending.push("the self-assessment"); if(peersDone.length < peersAll.length) pending.push(`${peersAll.length - peersDone.length} peer${peersAll.length-peersDone.length>1?'s':''}`);
   // Hugo (09-nov-2026): si al lead le falta su propia review (la que responde como uno más), se le avisa; no es obligatorio
   const myOwnPending = iAmLead && myLead.status !== 'submitted';
@@ -1869,8 +1867,7 @@ PAGES.review = async function(arg){
     ${canEdit && myOwnPending ? `<div class="alert warn" style="margin-bottom:14px"><i class="ti ti-pencil"></i><span style="flex:1;min-width:0">You have not submitted <b>your own review</b> of ${esc(p.first_name)} yet (you answer it as one more reviewer, in “My reviews”). It is better to do it before writing the summary, although it is not required.</span><button class="btn sm" onclick="go('form','${myLead.id}')">${myLead.status==='draft'?'Continue my review':'Write my review'}</button></div>` : ""}
     ${canEdit ? (pending.length ? `<div class="alert warn" style="margin-bottom:14px"><i class="ti ti-hourglass"></i> Still to be submitted: ${pending.join(" and ")}. You can keep writing and saving until you click “Show results”.</div>` : `<div class="alert ok" style="margin-bottom:14px"><i class="ti ti-circle-check"></i> All the other answers have been submitted${myOwnPending ? " (yours is still missing)" : ""}. Read last year's objectives and the scores first; the Excel has all the answers together.</div>`) : ""}
     ${iAmLead && !cClosed ? `<div class="alert" style="margin-bottom:14px;background:#eef0f4;border-color:#dde1e8;color:#5b6372"><i class="ti ti-lock"></i><span style="flex:1;min-width:0">The final summary is written once the cycle is closed${c.closes_at ? ` (it closes at the end of ${fmtD(c.closes_at)})` : ""}${""/* a todo el mundo se le dice el día de cierre; la hora real (close_at) solo la ve administración (Hugo, 20-nov-2026) */}. You will get an e-mail then, and you will be able to write and save it here.</span></div>` : ""}
-    ${iAmLead && cClosed && !lOpen && !shown ? `<div class="alert" style="margin-bottom:14px;background:#eef0f4;border-color:#dde1e8;color:#5b6372"><i class="ti ti-lock"></i><span style="flex:1;min-width:0">The deadline for the final summaries${c.leads_due_on ? ` (${fmtD(c.leads_due_on)})` : ""} has passed: the summary can no longer be written or shown. If something needs changing, ask the administrators.</span></div>` : ""}
-    ${iAmLead && canEdit && c.leads_due_on && lOpen ? `<div class="hint" style="margin:-4px 0 12px"><i class="ti ti-calendar-due"></i> Final summaries are due by the end of ${fmtD(c.leads_due_on)}.</div>` : ""}
+    ${iAmLead && canEdit && c.leads_due_on ? `<div class="hint" style="margin:-4px 0 12px"><i class="ti ti-calendar-due"></i> ${leadsDuePassed(c) ? `Final summaries were due on ${fmtD(c.leads_due_on)} for the partners' review. You can still edit it.` : `Final summaries must be ready and finished by the end of ${fmtD(c.leads_due_on)}, so that the partners can start reviewing them.`}</div>` : ""}
     ${iAmLead && locked ? `<div class="alert" style="margin-bottom:14px;background:#eef0f4;border-color:#dde1e8;color:#5b6372"><i class="ti ti-lock"></i> Results shown: the summary is locked. If something needs changing, ask the administrators, who can reopen it.</div>` : ""}
     ${shown && !locked ? `<div class="alert warn" style="margin-bottom:14px"><i class="ti ti-lock-open"></i> The administrators have reopened this summary. ${esc(p.first_name)} can still see their results: whatever you save will be visible straight away.</div>` : ""}
     ${objOnly ? `<div class="hint" style="margin-bottom:14px"><i class="ti ti-eye-off"></i> You were not ${esc(p.first_name)}'s lead reviewer in this cycle: you can see the scores and the objectives that were set, not the written summary.</div>` : ""}
@@ -2444,7 +2441,7 @@ const ADMIN = {
       </div></div>`;
     return guide + `<div class="row" style="margin-bottom:14px;justify-content:flex-end"><button class="btn pri" onclick="editCycle(null)"><i class="ti ti-plus"></i> New cycle</button></div>
     ${CYCLES.length ? `<div class="card"><table><tr><th>Cycle</th><th>Type</th><th>Dates</th><th>Status</th><th>Progress</th><th>What the reviewee sees</th><th></th></tr>
-      ${CYCLES.map(c => { const v = c.visibility||{}; return `<tr><td class="b">${esc(cname(c, false))}<div class="xs mut">${esc(enExport(c.name))}</div></td><td><span class="pill pur">${c.kind==='cascade'?'Cascade (June)':'360 (December)'}</span></td><td class="xs">${fmtD(c.opens_at)} → ${fmtD(c.closes_at)}${closeAtParts(c) ? `<div class="mut">closes automatically ${esc(closeMomentText(c))}</div>` : ""}${c.leads_due_on ? `<div class="mut">lead summaries: due ${fmtD(c.leads_due_on)}${leadsAtParts(c) ? ` · lock on ${fmtD(leadsAtParts(c).d)} at ${leadsAtParts(c).t}` : ""}${leadsWindowOpen(c) ? "" : " · <b>locked</b>"}</div>` : ""}</td>
+      ${CYCLES.map(c => { const v = c.visibility||{}; return `<tr><td class="b">${esc(cname(c, false))}<div class="xs mut">${esc(enExport(c.name))}</div></td><td><span class="pill pur">${c.kind==='cascade'?'Cascade (June)':'360 (December)'}</span></td><td class="xs">${fmtD(c.opens_at)} → ${fmtD(c.closes_at)}${closeAtParts(c) ? `<div class="mut">closes automatically ${esc(closeMomentText(c))}</div>` : ""}${c.leads_due_on ? `<div class="mut">lead summaries due ${fmtD(c.leads_due_on)}</div>` : ""}</td>
         <td><select class="inp" style="width:auto;padding:4px 6px;font-size:12px" onchange="setCycleStatus('${c.id}',this.value)">${Object.entries(CYCLE_STATUS).filter(([k]) => k !== 'published' || c.status === 'published').map(([k,l])=>`<option value="${k}" ${c.status===k?"selected":""}>${l}</option>`).join("")}</select></td>
         <td><span class="flow" title="Created · Assigned · Open · Closed"><i class="on"></i><i class="${HAS_ASG[c.id]?'on':''}"></i><i class="${['open','closed','published'].includes(c.status)?'on':''}"></i><i class="${['closed','published'].includes(c.status)?'on':''}"></i></span>${(c.cycle_forms||[]).length?"":'<div class="xs n">no forms</div>'}</td>
         <td class="xs">Their lead reviewer's final summary${c.kind==='360'?" and their charts (averages, no names)":""}, once the lead clicks “Show results”</td>
@@ -2642,11 +2639,10 @@ const closeAtParts = c => { const v = c && c.close_at ? String(c.close_at) : "";
 function timeSelects(id, val){ const [h, m] = (val || "").split(":"); const p2 = n => String(n).padStart(2, "0");
   return `<select class="inp" id="${id}_h" style="width:78px"><option value="">hh</option>${Array.from({length:24}, (_, i) => `<option value="${p2(i)}" ${h === p2(i) ? "selected" : ""}>${p2(i)}</option>`).join("")}</select><span class="mut">:</span><select class="inp" id="${id}_m" style="width:78px">${Array.from({length:12}, (_, i) => `<option value="${p2(i*5)}" ${(m || "00") === p2(i*5) ? "selected" : ""}>${p2(i*5)}</option>`).join("")}</select>`; }
 function readTime(id){ const h = (document.getElementById(id + "_h") || {}).value || "", m = (document.getElementById(id + "_m") || {}).value || "00"; return h ? `${h}:${m}` : ""; }
-// Plazo de los resúmenes de los leads (Hugo, 01-dic-2026; SQL 44): leads_due_on (se enseña) + leads_close_at (hora real, solo admin)
-const leadsAtParts = c => { const v = c && c.leads_close_at ? String(c.leads_close_at) : ""; return v ? { d: v.slice(0, 10), t: v.slice(11, 16) } : null; };
-const madridNow = () => new Date().toLocaleString("sv-SE", { timeZone: "Europe/Madrid" }).replace(" ", "T");
-function leadsMoment(c){ if(!c) return null; if(c.leads_close_at) return String(c.leads_close_at).slice(0, 19); if(!c.leads_due_on) return null; const d = new Date(c.leads_due_on + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10) + "T00:00:00"; }
-function leadsWindowOpen(c){ const m = leadsMoment(c); return !m || madridNow() < m; }
+// Plazo de los resúmenes de los leads (Hugo, 01-dic-2026; SQL 44/45): leads_due_on. AVISA, no bloquea: después los leads y los
+// socios revisan los resúmenes juntos y los pueden seguir modificando (Hugo).
+const madridToday = () => new Date().toLocaleString("sv-SE", { timeZone: "Europe/Madrid" }).slice(0, 10);
+const leadsDuePassed = c => !!(c && c.leads_due_on && madridToday() > c.leads_due_on);
 function closeMomentText(c){ const p = closeAtParts(c); return p ? `on ${fmtD(p.d)} at ${p.t}` : (c && c.closes_at ? `at the end of ${fmtD(c.closes_at)}` : ""); }
 function readCycleForm(){
   const g = x => document.getElementById(x);
@@ -2654,7 +2650,7 @@ function readCycleForm(){
   return {
     name:g("cy_name").value.trim(), kind:g("cy_kind").value, period_label:g("cy_period").value.trim()||null, opens_at:readDate("cy_open"), closes_at:readDate("cy_close"),
     close_d:readDate("cy_cad"), close_t:readTime("cy_cat"),
-    leads_due:readDate("cy_ldue"), leads_d:readDate("cy_lcad"), leads_t:readTime("cy_lcat"),
+    leads_due:readDate("cy_ldue"),
     forms:Object.fromEntries(FORM_SLOTS.map(sl => [sl.key, (g("cf_" + sl.key) || {}).value || ""])),
     visibility:{ reviewee_sees_peers:mode, peers_attributed:mode==="full", anon_threshold:parseInt(g("v_thr").value)||0, reviewee_sees_lead:g("v_lead").checked, peers_see_self:false, lead_after_peers:g("v_lap").checked, reviewee_picks:g("v_picks").checked }
   };
@@ -2701,9 +2697,8 @@ function editCycle(id){
     <div><label class="xs mut">Opens on</label>${dateField("cy_open", c.opens_at)}</div><div><label class="xs mut">Closes on <span class="xs mut">(shown to everyone and used for the reminders)</span></label>${dateField("cy_close", c.closes_at)}</div></div>
    <div class="two"><div><label class="xs mut">Closes automatically at <span class="xs mut">(optional, Madrid time)</span></label><div class="row" style="gap:8px;flex-wrap:nowrap"><div style="flex:1;min-width:0">${dateField("cy_cad", (closeAtParts(c) || {}).d || "")}</div>${timeSelects("cy_cat", (closeAtParts(c) || {}).t || "")}</div></div><div></div></div>
    <div class="xs mut" style="margin-top:6px"><i class="ti ti-clock"></i> A draft cycle opens by itself on its opening date (00:00, Madrid time); you can also open it earlier by hand. It closes by itself when its closing date ends (23:59, Madrid time) or, if you fill in “Closes automatically at”, at that exact date and time (for example, closing date 23/11 and closes automatically at 24/11 08:00, to give extra hours overnight). You can always close it earlier by hand.</div>
-   <div class="two" style="margin-top:10px;align-items:end"><div><label class="xs mut">Lead summaries due on <span class="xs mut">(shown to the leads)</span></label>${dateField("cy_ldue", c.leads_due_on || "")}</div>
-    <div><label class="xs mut">Locked automatically at <span class="xs mut">(optional, Madrid time)</span></label><div class="row" style="gap:8px;flex-wrap:nowrap"><div style="flex:1;min-width:0">${dateField("cy_lcad", (leadsAtParts(c) || {}).d || "")}</div>${timeSelects("cy_lcat", (leadsAtParts(c) || {}).t || "")}</div></div></div>
-   <div class="xs mut" style="margin-top:6px"><i class="ti ti-lock"></i> Once the cycle is closed, each lead reviewer writes the final summaries and clicks “Show results”. When the lead summaries' deadline ends (23:59 of the due date, or the exact date and time you set), the summaries are locked: nothing more can be written or shown. Leave both empty for no deadline. You can extend it at any time by changing the dates.</div>
+   <div class="two" style="margin-top:10px;align-items:end"><div><label class="xs mut">Lead summaries due on <span class="xs mut">(optional)</span></label>${dateField("cy_ldue", c.leads_due_on || "")}</div><div></div></div>
+   <div class="xs mut" style="margin-top:6px"><i class="ti ti-calendar-due"></i> Once the cycle is closed, each lead reviewer writes the final summaries. By this date they must be ready and finished, so that the partners can start reviewing them. It does not lock anything: after the review, leads and partners can still change them. The leads see this date and get reminders by e-mail.</div>
    <select id="cy_kind" hidden><option value="360" ${c.kind==='360'?"selected":""}>360</option><option value="cascade" ${c.kind==='cascade'?"selected":""}>cascade</option></select>
    <div class="summary" id="cy_summary"></div>
    <details id="adv" ${id?"":""} style="margin-top:14px"><summary style="cursor:pointer;font-weight:700;color:var(--ink);font-size:13px"><i class="ti ti-adjustments"></i> Change how it works <span class="mut" style="font-weight:500">· not usually needed</span></summary>
@@ -2740,13 +2735,9 @@ async function saveCycle(id){
   if(row.close_at && row.opens_at && row.close_at.slice(0, 10) < row.opens_at) return toast("The automatic close cannot be before the opening date", true);
   if(row.close_at && row.closes_at && row.close_at.slice(0, 10) < row.closes_at) return toast("The automatic close cannot be before the closing date shown to everyone", true);
   // Plazo de los leads (SQL 44)
-  if(f.leads_due === undefined || f.leads_d === undefined) return toast("Dates must be written as dd/mm/yyyy", true);
-  if(f.leads_t && !f.leads_d) return toast("Choose the date of the lead summaries' automatic close as well as the time", true);
+  if(f.leads_due === undefined) return toast("Dates must be written as dd/mm/yyyy", true);
   row.leads_due_on = f.leads_due || null;
-  row.leads_close_at = f.leads_d ? `${f.leads_d}T${f.leads_t || "23:59"}:00` : null;
-  if(row.leads_close_at && !row.leads_due_on) return toast("Set the date shown to the lead reviewers (Lead summaries due on) too", true);
   if(row.leads_due_on && row.closes_at && row.leads_due_on < row.closes_at) return toast("The lead summaries' deadline cannot be before the cycle's closing date", true);
-  if(row.leads_close_at && row.leads_due_on && row.leads_close_at.slice(0, 10) < row.leads_due_on) return toast("The lead summaries' automatic close cannot be before their due date", true);
   let cid = id;
   if(id){ const { error } = await sb.from("cycles").update(row).eq("id", id); if(error) return err(error,"Could not save"); }
   else { const { data, error } = await sb.from("cycles").insert(row).select().single(); if(error) return err(error,"Could not create"); cid = data.id; }
